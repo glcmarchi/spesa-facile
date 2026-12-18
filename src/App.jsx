@@ -14,7 +14,6 @@ import {
   Lock,
   Mail,
   Loader2,
-  Settings,
   Plus,
   X,
   ShoppingCart,
@@ -34,7 +33,11 @@ import {
   KeyRound,
   FolderTree,
   Sparkles,
-  Edit3
+  Edit3,
+  Star,
+  ChevronDown,
+  ChevronUp,
+  SlidersHorizontal
 } from 'lucide-react'
 
 const ICON_MAP = {
@@ -69,6 +72,28 @@ const ICON_OPTIONS = [
   { id: 'tag', label: 'Altro' },
 ]
 
+const COLOR_OPTIONS = [
+  '#10b981', // emerald
+  '#3b82f6', // blue
+  '#f59e0b', // amber
+  '#ec4899', // pink
+  '#8b5cf6', // violet
+  '#ef4444', // red
+  '#0ea5e9', // sky
+  '#14b8a6', // teal
+  '#f97316', // orange
+  '#64748b', // slate
+]
+
+const DEFAULT_ICON_BY_NAME = {
+  'Alimentari': 'shopping-cart',
+  'Carburante': 'fuel',
+  'Casa & Utenze': 'home',
+  'Regali & Shopping': 'gift',
+  'Tempo Libero': 'coffee',
+  'Salute': 'heart-pulse',
+}
+
 const DEFAULT_CATEGORIES = [
   { name: 'Alimentari', icon: 'shopping-cart', color: '#10b981', monthly_budget: 400, macro_category: 'Casa & Vita' },
   { name: 'Carburante', icon: 'fuel', color: '#f59e0b', monthly_budget: 150, macro_category: 'Trasporti' },
@@ -83,7 +108,14 @@ const DEFAULT_PAYMENT_METHODS = [
   { name: 'Contanti', type: 'cash' },
 ]
 
-function CategoryIcon({ name, className = 'w-4 h-4', style }) {
+function resolveIconName(cat) {
+  if (!cat) return 'tag'
+  if (cat.icon && cat.icon !== 'tag' && ICON_MAP[cat.icon]) return cat.icon
+  if (DEFAULT_ICON_BY_NAME[cat.name]) return DEFAULT_ICON_BY_NAME[cat.name]
+  return cat.icon || 'tag'
+}
+
+function CategoryIcon({ name, className = 'w-5 h-5', style }) {
   const IconComp = ICON_MAP[name] || Tag
   return <IconComp className={className} style={style} />
 }
@@ -108,7 +140,7 @@ export default function App() {
   const [authError, setAuthError] = useState(null)
   const [submittingAuth, setSubmittingAuth] = useState(false)
 
-  // Pro simulation toggle (saved in localStorage for easy testing)
+  // Pro simulation toggle
   const [isPro, setIsPro] = useState(() => {
     try {
       return localStorage.getItem('spesafacile_sim_pro') === 'true'
@@ -117,16 +149,14 @@ export default function App() {
     }
   })
 
-  const togglePro = () => {
-    setIsPro((prev) => {
-      const next = !prev
-      try {
-        localStorage.setItem('spesafacile_sim_pro', String(next))
-      } catch {}
-      showToast(next ? 'Modalità Pro attivata (Test)' : 'Modalità Piano Base attivata')
-      return next
-    })
-  }
+  // Default payment method (synced via user_metadata + localStorage)
+  const [defaultPaymentMethod, setDefaultPaymentMethod] = useState(() => {
+    try {
+      return localStorage.getItem('spesafacile_default_pm') || 'Carta'
+    } catch {
+      return 'Carta'
+    }
+  })
 
   // App states
   const [activeTab, setActiveTab] = useState('inserisci')
@@ -139,7 +169,8 @@ export default function App() {
   // Quick add form states
   const [amount, setAmount] = useState('')
   const [selectedCategory, setSelectedCategory] = useState('')
-  const [paymentMethod, setPaymentMethod] = useState('Carta')
+  const [showAllCategories, setShowAllCategories] = useState(false)
+  const [paymentMethod, setPaymentMethod] = useState(defaultPaymentMethod)
   const [note, setNote] = useState('')
   const [isFuture, setIsFuture] = useState(false)
   const [isRecurring, setIsRecurring] = useState(false)
@@ -152,13 +183,28 @@ export default function App() {
   const [filterYear, setFilterYear] = useState(now.getFullYear())
   const [filterPayment, setFilterPayment] = useState('Tutti')
 
+  // Manage Categories modal (list all + edit/delete)
+  const [showManageCatsModal, setShowManageCatsModal] = useState(false)
+
   // Category modal (Create / Edit)
   const [showCatModal, setShowCatModal] = useState(false)
   const [editingCat, setEditingCat] = useState(null)
   const [catName, setCatName] = useState('')
   const [catIcon, setCatIcon] = useState('tag')
+  const [catColor, setCatColor] = useState('#3b82f6')
   const [catMacro, setCatMacro] = useState('Generale')
   const [catBudget, setCatBudget] = useState('100')
+
+  // Edit Expense modal (from Lista and Future)
+  const [editingExpense, setEditingExpense] = useState(null)
+  const [editExpAmount, setEditExpAmount] = useState('')
+  const [editExpCategory, setEditExpCategory] = useState('')
+  const [editExpPayment, setEditExpPayment] = useState('')
+  const [editExpDate, setEditExpDate] = useState('')
+  const [editExpNote, setEditExpNote] = useState('')
+  const [editExpFuture, setEditExpFuture] = useState(false)
+  const [editExpRecurring, setEditExpRecurring] = useState(false)
+  const [savingEditExp, setSavingEditExp] = useState(false)
 
   // Payment method modal (Pro)
   const [showPayModal, setShowPayModal] = useState(false)
@@ -175,6 +221,17 @@ export default function App() {
     setTimeout(() => setToast(null), 3200)
   }
 
+  const togglePro = () => {
+    setIsPro((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem('spesafacile_sim_pro', String(next))
+      } catch {}
+      showToast(next ? 'Modalità Pro attivata (Test)' : 'Modalità Piano Base attivata')
+      return next
+    })
+  }
+
   useEffect(() => {
     if (!isSupabaseConfigured) {
       setAuthLoading(false)
@@ -182,6 +239,14 @@ export default function App() {
     }
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session)
+      const metaDefaultPm = session?.user?.user_metadata?.default_payment_method
+      if (metaDefaultPm) {
+        setDefaultPaymentMethod(metaDefaultPm)
+        setPaymentMethod(metaDefaultPm)
+        try {
+          localStorage.setItem('spesafacile_default_pm', metaDefaultPm)
+        } catch {}
+      }
       setAuthLoading(false)
     })
 
@@ -381,12 +446,65 @@ export default function App() {
       setIsFuture(false)
       setIsRecurring(false)
       setExpenseDate(today)
+      setPaymentMethod(isPro ? defaultPaymentMethod : (defaultPaymentMethod === 'Contanti' ? 'Contanti' : 'Carta'))
       showToast('Spesa salvata!')
     } catch (err) {
       console.error(err)
       showToast('Errore nel salvataggio')
     } finally {
       setSavingExpense(false)
+    }
+  }
+
+  function openEditExpenseModal(exp) {
+    setEditingExpense(exp)
+    setEditExpAmount(String(exp.amount))
+    setEditExpCategory(exp.category)
+    setEditExpPayment(exp.payment_method)
+    setEditExpDate(exp.expense_date)
+    setEditExpNote(exp.note || '')
+    setEditExpFuture(Boolean(exp.is_future))
+    setEditExpRecurring(Boolean(exp.is_recurring))
+  }
+
+  async function handleSaveEditExpense(e) {
+    e.preventDefault()
+    if (!editingExpense) return
+    const numAmount = parseFloat(String(editExpAmount).replace(',', '.'))
+    if (!numAmount || numAmount <= 0) {
+      showToast('Inserisci un importo valido')
+      return
+    }
+    setSavingEditExp(true)
+    try {
+      const today = getTodayISO()
+      const futureFlag = editExpFuture || editExpDate > today
+      const updates = {
+        amount: numAmount,
+        category: editExpCategory,
+        payment_method: editExpPayment,
+        expense_date: editExpDate,
+        note: editExpNote.trim() || null,
+        is_future: futureFlag,
+        is_recurring: futureFlag ? editExpRecurring : false,
+      }
+      const { data, error } = await supabase
+        .from('expenses')
+        .update(updates)
+        .eq('id', editingExpense.id)
+        .select()
+
+      if (error) throw error
+      if (data && data[0]) {
+        setExpenses((prev) => prev.map((item) => (item.id === editingExpense.id ? data[0] : item)))
+      }
+      setEditingExpense(null)
+      showToast('Spesa aggiornata!')
+    } catch (err) {
+      console.error(err)
+      showToast('Errore aggiornamento spesa')
+    } finally {
+      setSavingEditExp(false)
     }
   }
 
@@ -416,6 +534,7 @@ export default function App() {
     setEditingCat(null)
     setCatName('')
     setCatIcon('tag')
+    setCatColor(COLOR_OPTIONS[categories.length % COLOR_OPTIONS.length])
     setCatMacro('Generale')
     setCatBudget('100')
     setShowCatModal(true)
@@ -424,7 +543,8 @@ export default function App() {
   function openEditCatModal(cat) {
     setEditingCat(cat)
     setCatName(cat.name)
-    setCatIcon(cat.icon || 'tag')
+    setCatIcon(resolveIconName(cat))
+    setCatColor(cat.color || '#3b82f6')
     setCatMacro(cat.macro_category || 'Generale')
     setCatBudget(String(cat.monthly_budget || 0))
     setShowCatModal(true)
@@ -435,9 +555,11 @@ export default function App() {
     if (!catName.trim()) return
 
     if (editingCat) {
+      const newName = catName.trim()
       const updates = {
-        name: catName.trim(),
+        name: newName,
         icon: catIcon,
+        color: catColor,
         macro_category: isPro ? (catMacro.trim() || 'Generale') : (editingCat.macro_category || 'Generale'),
         monthly_budget: isPro ? (parseFloat(catBudget) || 0) : editingCat.monthly_budget,
       }
@@ -448,15 +570,22 @@ export default function App() {
         .select()
       if (!error && data && data[0]) {
         setCategories((prev) => prev.map((c) => (c.id === editingCat.id ? data[0] : c)))
-        if (selectedCategory === editingCat.name) setSelectedCategory(data[0].name)
+        if (editingCat.name !== newName) {
+          await supabase
+            .from('expenses')
+            .update({ category: newName })
+            .eq('category', editingCat.name)
+          setExpenses((prev) =>
+            prev.map((exp) => (exp.category === editingCat.name ? { ...exp, category: newName } : exp))
+          )
+        }
+        if (selectedCategory === editingCat.name) setSelectedCategory(newName)
         setShowCatModal(false)
         showToast('Categoria aggiornata!')
       } else {
         showToast('Errore aggiornamento categoria')
       }
     } else {
-      const colors = ['#0ea5e9', '#14b8a6', '#f97316', '#6366f1', '#84cc16', '#f43f5e']
-      const color = colors[categories.length % colors.length]
       const { data, error } = await supabase
         .from('categories')
         .insert([
@@ -464,7 +593,7 @@ export default function App() {
             user_id: session.user.id,
             name: catName.trim(),
             icon: catIcon,
-            color,
+            color: catColor,
             macro_category: isPro ? (catMacro.trim() || 'Generale') : 'Generale',
             monthly_budget: isPro ? (parseFloat(catBudget) || 0) : 0,
           },
@@ -481,11 +610,40 @@ export default function App() {
     }
   }
 
+  async function handleDeleteCategory(cat) {
+    if (categories.length <= 1) {
+      showToast('Devi mantenere almeno una categoria')
+      return
+    }
+    const { error } = await supabase.from('categories').delete().eq('id', cat.id)
+    if (!error) {
+      const remaining = categories.filter((c) => c.id !== cat.id)
+      setCategories(remaining)
+      if (selectedCategory === cat.name && remaining[0]) {
+        setSelectedCategory(remaining[0].name)
+      }
+      showToast('Categoria eliminata')
+    } else {
+      showToast('Errore eliminazione categoria')
+    }
+  }
+
   async function handleUpdateBudget(catId, newVal) {
     if (!isPro) return
     const num = parseFloat(newVal) || 0
     setCategories((prev) => prev.map((c) => (c.id === catId ? { ...c, monthly_budget: num } : c)))
     await supabase.from('categories').update({ monthly_budget: num }).eq('id', catId)
+  }
+
+  async function handleSetDefaultPaymentMethod(pmName) {
+    if (!isPro) return
+    setDefaultPaymentMethod(pmName)
+    setPaymentMethod(pmName)
+    try {
+      localStorage.setItem('spesafacile_default_pm', pmName)
+    } catch {}
+    await supabase.auth.updateUser({ data: { default_payment_method: pmName } })
+    showToast(`"${pmName}" impostato come predefinito`)
   }
 
   async function handleAddPaymentMethod(e) {
@@ -499,7 +657,6 @@ export default function App() {
       setPaymentMethods((prev) => [...prev, data[0]])
       setPaymentMethod(data[0].name)
       setNewPayName('')
-      setShowPayModal(false)
       showToast('Metodo di pagamento aggiunto!')
     } else {
       showToast('Errore o metodo già esistente')
@@ -517,16 +674,48 @@ export default function App() {
       const remaining = paymentMethods.filter((p) => p.id !== pm.id)
       setPaymentMethods(remaining)
       if (paymentMethod === pm.name && remaining[0]) setPaymentMethod(remaining[0].name)
+      if (defaultPaymentMethod === pm.name && remaining[0]) {
+        handleSetDefaultPaymentMethod(remaining[0].name)
+      }
       showToast('Metodo rimosso')
     }
   }
 
   const availablePaymentMethods = useMemo(() => {
     if (isPro) return paymentMethods
-    return paymentMethods.filter((pm) => pm.name === 'Carta' || pm.name === 'Contanti').length > 0
-      ? paymentMethods.filter((pm) => pm.name === 'Carta' || pm.name === 'Contanti')
-      : DEFAULT_PAYMENT_METHODS
+    const base = paymentMethods.filter((pm) => pm.name === 'Carta' || pm.name === 'Contanti')
+    return base.length > 0 ? base : DEFAULT_PAYMENT_METHODS
   }, [paymentMethods, isPro])
+
+  // Categories sorted by usage count (most used first)
+  const sortedCategoriesByUsage = useMemo(() => {
+    const counts = {}
+    expenses.forEach((e) => {
+      counts[e.category] = (counts[e.category] || 0) + 1
+    })
+    return [...categories].sort((a, b) => (counts[b.name] || 0) - (counts[a.name] || 0))
+  }, [categories, expenses])
+
+  // Top 4 categories for quick insert (always keep selectedCategory visible if outside top 4)
+  const visibleInsertCategories = useMemo(() => {
+    if (showAllCategories || sortedCategoriesByUsage.length <= 4) {
+      return sortedCategoriesByUsage
+    }
+    const top4 = sortedCategoriesByUsage.slice(0, 4)
+    const isSelectedInTop4 = top4.some((c) => c.name === selectedCategory)
+    if (isSelectedInTop4 || !selectedCategory) return top4
+    const selectedObj = sortedCategoriesByUsage.find((c) => c.name === selectedCategory)
+    return selectedObj ? [...top4.slice(0, 3), selectedObj] : top4
+  }, [sortedCategoriesByUsage, showAllCategories, selectedCategory])
+
+  // Unique existing macro-categories for quick selection in modal
+  const existingMacros = useMemo(() => {
+    const set = new Set(['Casa & Vita', 'Trasporti', 'Personale', 'Generale'])
+    categories.forEach((c) => {
+      if (c.macro_category) set.add(c.macro_category)
+    })
+    return Array.from(set)
+  }, [categories])
 
   const pastExpenses = useMemo(() => {
     const today = getTodayISO()
@@ -907,43 +1096,78 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Categorie con Icone */}
+                {/* Categorie: solo le 4 più usate + Mostra tutte */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-slate-700">Categoria</span>
-                    <button
-                      type="button"
-                      onClick={openNewCatModal}
-                      className="text-xs text-blue-600 font-semibold flex items-center gap-1 hover:underline"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Nuova
-                    </button>
+                    <span className="text-sm font-semibold text-slate-700">
+                      {showAllCategories ? 'Tutte le categorie' : 'Categorie più usate'}
+                    </span>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setShowManageCatsModal(true)}
+                        className="text-xs text-slate-500 hover:text-slate-800 font-semibold flex items-center gap-1"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" /> Gestisci
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openNewCatModal}
+                        className="text-xs text-blue-600 font-semibold flex items-center gap-1 hover:underline"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Nuova
+                      </button>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    {categories.map((c) => {
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {visibleInsertCategories.map((c) => {
                       const active = selectedCategory === c.name
+                      const iconName = resolveIconName(c)
+                      const color = c.color || '#3b82f6'
                       return (
                         <button
                           key={c.id}
                           type="button"
                           onClick={() => setSelectedCategory(c.name)}
-                          className={`p-3 rounded-2xl border text-sm font-medium transition flex items-center gap-2.5 ${
+                          className={`p-3.5 rounded-2xl border text-left transition flex items-center gap-3 ${
                             active
-                              ? 'border-blue-600 bg-blue-50 text-blue-800 shadow-sm'
+                              ? 'border-blue-600 bg-blue-50/70 text-slate-900 shadow-sm ring-1 ring-blue-600/20'
                               : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                           }`}
                         >
                           <span
-                            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-white"
-                            style={{ backgroundColor: c.color }}
+                            className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition"
+                            style={{
+                              backgroundColor: active ? color : `${color}18`,
+                              color: active ? '#ffffff' : color,
+                            }}
                           >
-                            <CategoryIcon name={c.icon} className="w-4 h-4" />
+                            <CategoryIcon name={iconName} className="w-5 h-5" />
                           </span>
-                          <span className="truncate">{c.name}</span>
+                          <span className="font-semibold text-sm truncate">{c.name}</span>
                         </button>
                       )
                     })}
                   </div>
+
+                  {sortedCategoriesByUsage.length > 4 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllCategories((prev) => !prev)}
+                      className="w-full py-2 text-xs font-semibold text-slate-500 hover:text-blue-600 bg-white border border-slate-200 rounded-xl flex items-center justify-center gap-1.5 transition"
+                    >
+                      {showAllCategories ? (
+                        <>
+                          <ChevronUp className="w-4 h-4" /> Mostra solo le 4 più usate
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="w-4 h-4" /> Mostra tutte ({sortedCategoriesByUsage.length})
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
 
                 {/* Metodo di pagamento */}
@@ -956,7 +1180,7 @@ export default function App() {
                         onClick={() => setShowPayModal(true)}
                         className="text-xs text-blue-600 font-semibold flex items-center gap-1 hover:underline"
                       >
-                        <Plus className="w-3.5 h-3.5" /> Gestisci
+                        <SlidersHorizontal className="w-3.5 h-3.5" /> Gestisci & Predefinito
                       </button>
                     ) : (
                       <button
@@ -1090,28 +1314,36 @@ export default function App() {
                   ) : (
                     filteredPastExpenses.map((exp) => {
                       const catObj = categories.find((c) => c.name === exp.category)
+                      const color = catObj?.color || '#64748b'
                       return (
                         <div key={exp.id} className="p-4 flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
                             <span
-                              className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
-                              style={{ backgroundColor: catObj?.color || '#64748b' }}
+                              className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                              style={{ backgroundColor: `${color}18`, color }}
                             >
-                              <CategoryIcon name={catObj?.icon} className="w-4 h-4" />
+                              <CategoryIcon name={resolveIconName(catObj)} className="w-5 h-5" />
                             </span>
-                            <div>
-                              <div className="font-semibold text-slate-900 text-sm">{exp.category}</div>
-                              <div className="text-xs text-slate-500">
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 text-sm truncate">{exp.category}</div>
+                              <div className="text-xs text-slate-500 truncate">
                                 {exp.expense_date} • {exp.payment_method}
                                 {exp.note ? ` • ${exp.note}` : ''}
                               </div>
                             </div>
                           </div>
-                          <div className="flex items-center gap-3">
-                            <span className="font-bold text-slate-900">{formatCurrency(exp.amount)}</span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="font-bold text-slate-900 mr-1.5">{formatCurrency(exp.amount)}</span>
+                            <button
+                              onClick={() => openEditExpenseModal(exp)}
+                              className="text-slate-400 hover:text-blue-600 transition p-1.5 rounded-lg hover:bg-blue-50"
+                              title="Modifica spesa o categoria"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
                             <button
                               onClick={() => handleDeleteExpense(exp.id)}
-                              className="text-slate-300 hover:text-red-500 transition p-1"
+                              className="text-slate-300 hover:text-red-500 transition p-1.5 rounded-lg hover:bg-red-50"
                               title="Elimina"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -1178,7 +1410,7 @@ export default function App() {
                         onClick={() => setShowPayModal(true)}
                         className="text-xs text-blue-600 font-semibold hover:underline"
                       >
-                        + Gestisci metodi
+                        Gestisci metodi
                       </button>
                     )}
                   </div>
@@ -1199,7 +1431,12 @@ export default function App() {
                             )}
                           </div>
                           <div>
-                            <div className="font-semibold text-slate-800 text-sm">{pm.name}</div>
+                            <div className="font-semibold text-slate-800 text-sm flex items-center gap-1.5">
+                              {pm.name}
+                              {isPro && defaultPaymentMethod === pm.name && (
+                                <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" title="Predefinito" />
+                              )}
+                            </div>
                             <div className="text-xs text-amber-600 font-medium">
                               In arrivo: {formatCurrency(pm.booked)}
                             </div>
@@ -1266,9 +1503,12 @@ export default function App() {
                 <div className="bg-white rounded-3xl p-6 border border-slate-200 space-y-5">
                   <div className="flex items-center justify-between">
                     <h3 className="font-bold text-slate-900">Dettaglio per Categoria</h3>
-                    <span className="text-xs text-slate-400">
-                      Speso + Prenotato nel mese
-                    </span>
+                    <button
+                      onClick={() => setShowManageCatsModal(true)}
+                      className="text-xs text-blue-600 font-semibold hover:underline flex items-center gap-1"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" /> Personalizza categorie
+                    </button>
                   </div>
 
                   <div className="space-y-4">
@@ -1283,16 +1523,17 @@ export default function App() {
                           ? Math.min(100 - spentPct, (cat.booked / cat.monthly_budget) * 100)
                           : 0
                       const over = isPro && cat.monthly_budget > 0 && totalProjected > cat.monthly_budget
+                      const color = cat.color || '#3b82f6'
 
                       return (
                         <div key={cat.id} className="space-y-1.5">
                           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                             <div className="flex items-center gap-2.5">
                               <span
-                                className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0"
-                                style={{ backgroundColor: cat.color }}
+                                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                                style={{ backgroundColor: `${color}18`, color }}
                               >
-                                <CategoryIcon name={cat.icon} className="w-4 h-4" />
+                                <CategoryIcon name={resolveIconName(cat)} className="w-4 h-4" />
                               </span>
                               <div>
                                 <div className="font-semibold text-slate-800 flex items-center gap-1.5">
@@ -1300,7 +1541,7 @@ export default function App() {
                                   <button
                                     onClick={() => openEditCatModal(cat)}
                                     className="text-slate-300 hover:text-blue-600"
-                                    title="Modifica icona o categoria"
+                                    title="Modifica icona, colore o nome"
                                   >
                                     <Edit3 className="w-3.5 h-3.5" />
                                   </button>
@@ -1352,7 +1593,7 @@ export default function App() {
                                 className="h-full transition-all"
                                 style={{
                                   width: `${spentPct}%`,
-                                  backgroundColor: over ? '#ef4444' : cat.color,
+                                  backgroundColor: over ? '#ef4444' : color,
                                 }}
                               />
                               {bookedPct > 0 && (
@@ -1386,39 +1627,59 @@ export default function App() {
                       Nessuna spesa futura programmata. Puoi aggiungerla dalla scheda Inserisci.
                     </p>
                   ) : (
-                    futureExpenses.map((exp) => (
-                      <div key={exp.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          <div className="font-semibold text-slate-900 text-sm flex items-center gap-2">
-                            {exp.category}
-                            {exp.is_recurring && (
-                              <span className="text-[10px] bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">
-                                Ricorrente
-                              </span>
-                            )}
+                    futureExpenses.map((exp) => {
+                      const catObj = categories.find((c) => c.name === exp.category)
+                      const color = catObj?.color || '#64748b'
+                      return (
+                        <div key={exp.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                              style={{ backgroundColor: `${color}18`, color }}
+                            >
+                              <CategoryIcon name={resolveIconName(catObj)} className="w-5 h-5" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 text-sm flex items-center gap-2">
+                                <span className="truncate">{exp.category}</span>
+                                {exp.is_recurring && (
+                                  <span className="text-[10px] bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full shrink-0">
+                                    Ricorrente
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs text-slate-500">
+                                Scadenza: {exp.expense_date} • {exp.payment_method}
+                                {exp.note ? ` • ${exp.note}` : ''}
+                              </div>
+                            </div>
                           </div>
-                          <div className="text-xs text-slate-500">
-                            Scadenza: {exp.expense_date} • {exp.payment_method}
-                            {exp.note ? ` • ${exp.note}` : ''}
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-slate-900 mr-2">{formatCurrency(exp.amount)}</span>
+                            <button
+                              onClick={() => handleMarkAsPaid(exp)}
+                              className="text-xs bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-3 py-1.5 rounded-lg font-semibold"
+                            >
+                              Segna pagata
+                            </button>
+                            <button
+                              onClick={() => openEditExpenseModal(exp)}
+                              className="text-slate-400 hover:text-blue-600 p-1.5 rounded-lg hover:bg-blue-50"
+                              title="Modifica spesa o categoria"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteExpense(exp.id)}
+                              className="text-slate-300 hover:text-red-500 p-1.5 rounded-lg hover:bg-red-50"
+                              title="Elimina"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-900 mr-2">{formatCurrency(exp.amount)}</span>
-                          <button
-                            onClick={() => handleMarkAsPaid(exp)}
-                            className="text-xs bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-3 py-1.5 rounded-lg font-semibold"
-                          >
-                            Segna pagata
-                          </button>
-                          <button
-                            onClick={() => handleDeleteExpense(exp.id)}
-                            className="text-slate-300 hover:text-red-500 p-1"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))
+                      )
+                    })
                   )}
                 </div>
               </div>
@@ -1451,22 +1712,40 @@ export default function App() {
                 </div>
 
                 {/* Piano Attuale */}
-                <div className="bg-white rounded-3xl p-6 border border-slate-200">
-                  <span
-                    className={`text-xs font-semibold uppercase px-2.5 py-1 rounded-full ${
-                      isPro ? 'text-amber-700 bg-amber-100' : 'text-emerald-600 bg-emerald-50'
-                    }`}
-                  >
-                    Piano Attivo
-                  </span>
-                  <h2 className="text-2xl font-bold text-slate-900 mt-2">
-                    {isPro ? 'SpesaFacile Pro' : 'Piano Gratuito'}
-                  </h2>
-                  <p className="text-sm text-slate-500 mt-1">
-                    {isPro
-                      ? 'Hai accesso a budget mensili, metodi di pagamento personalizzati e macro-categorie.'
-                      : 'Inserimento illimitato, cruscotto con spese prenotate e riepilogo per metodo di pagamento inclusi gratis.'}
-                  </p>
+                <div className="bg-white rounded-3xl p-6 border border-slate-200 space-y-4">
+                  <div>
+                    <span
+                      className={`text-xs font-semibold uppercase px-2.5 py-1 rounded-full ${
+                        isPro ? 'text-amber-700 bg-amber-100' : 'text-emerald-600 bg-emerald-50'
+                      }`}
+                    >
+                      Piano Attivo
+                    </span>
+                    <h2 className="text-2xl font-bold text-slate-900 mt-2">
+                      {isPro ? 'SpesaFacile Pro' : 'Piano Gratuito'}
+                    </h2>
+                    <p className="text-sm text-slate-500 mt-1">
+                      {isPro
+                        ? 'Hai accesso a budget mensili, metodi di pagamento personalizzati (con predefinito) e macro-categorie.'
+                        : 'Inserimento illimitato, cruscotto con spese prenotate e riepilogo per metodo di pagamento inclusi gratis.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      onClick={() => setShowManageCatsModal(true)}
+                      className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" /> Personalizza Categorie
+                    </button>
+                    {isPro && (
+                      <button
+                        onClick={() => setShowPayModal(true)}
+                        className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition"
+                      >
+                        <CreditCard className="w-3.5 h-3.5" /> Metodi di Pagamento
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Cambio Password */}
@@ -1521,7 +1800,7 @@ export default function App() {
                     </li>
                     <li className="flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                      Metodi di pagamento personalizzati (Satispay, Carte multiple, Buoni Pasto)
+                      Metodi di pagamento personalizzati + scelta del predefinito
                     </li>
                     <li className="flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -1559,9 +1838,79 @@ export default function App() {
         })}
       </nav>
 
+      {/* Modal Gestione Completa Categorie */}
+      {showManageCatsModal && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-3xl p-6 w-full max-w-md space-y-4 shadow-xl max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900">Personalizza Categorie</h3>
+              <button type="button" onClick={() => setShowManageCatsModal(false)} className="text-slate-400">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              Modifica nome, icona, colore {isPro ? 'e macro-categoria' : ''} oppure crea nuove voci.
+            </p>
+            <div className="space-y-2 overflow-y-auto flex-1 pr-1">
+              {categories.map((cat) => {
+                const color = cat.color || '#3b82f6'
+                return (
+                  <div
+                    key={cat.id}
+                    className="flex items-center justify-between p-3 rounded-2xl bg-slate-50 border border-slate-100"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: `${color}18`, color }}
+                      >
+                        <CategoryIcon name={resolveIconName(cat)} className="w-5 h-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-sm text-slate-800 truncate">{cat.name}</div>
+                        {isPro && (
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {cat.macro_category || 'Generale'}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openEditCatModal(cat)}
+                        className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg"
+                        title="Modifica"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCategory(cat)}
+                        className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg"
+                        title="Elimina"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={openNewCatModal}
+              className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-sm flex items-center justify-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" /> Nuova Categoria
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Modal Crea / Modifica Categoria */}
       {showCatModal && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <form
             onSubmit={handleSaveCategory}
             className="bg-white rounded-3xl p-6 w-full max-w-md space-y-4 shadow-xl max-h-[90vh] overflow-y-auto"
@@ -1585,6 +1934,23 @@ export default function App() {
                 placeholder="Es. Animali, Sport, Abbonamenti..."
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm mt-1"
               />
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-slate-500">Colore</label>
+              <div className="flex flex-wrap gap-2 mt-1.5">
+                {COLOR_OPTIONS.map((col) => (
+                  <button
+                    key={col}
+                    type="button"
+                    onClick={() => setCatColor(col)}
+                    className={`w-7 h-7 rounded-full transition ${
+                      catColor === col ? 'ring-2 ring-offset-2 ring-slate-900 scale-110' : ''
+                    }`}
+                    style={{ backgroundColor: col }}
+                  />
+                ))}
+              </div>
             </div>
 
             <div>
@@ -1619,6 +1985,22 @@ export default function App() {
                     placeholder="Es. Casa & Vita, Trasporti, Personale..."
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm mt-1"
                   />
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {existingMacros.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setCatMacro(m)}
+                        className={`text-[11px] px-2.5 py-1 rounded-lg border transition ${
+                          catMacro === m
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-500">Budget mensile € (Pro)</label>
@@ -1642,7 +2024,133 @@ export default function App() {
         </div>
       )}
 
-      {/* Modal Metodi di Pagamento (Pro) */}
+      {/* Modal Modifica Spesa (da Lista e Future) */}
+      {editingExpense && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <form
+            onSubmit={handleSaveEditExpense}
+            className="bg-white rounded-3xl p-6 w-full max-w-md space-y-4 shadow-xl max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900">Modifica Spesa</h3>
+              <button type="button" onClick={() => setEditingExpense(null)} className="text-slate-400">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-500">Importo (€)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  value={editExpAmount}
+                  onChange={(e) => setEditExpAmount(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm mt-1 font-semibold"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-500">Data</label>
+                <input
+                  type="date"
+                  required
+                  value={editExpDate}
+                  onChange={(e) => setEditExpDate(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm mt-1"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-slate-500">Categoria</label>
+              <div className="grid grid-cols-2 gap-2 mt-1.5 max-h-44 overflow-y-auto pr-1">
+                {categories.map((c) => {
+                  const active = editExpCategory === c.name
+                  const color = c.color || '#3b82f6'
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setEditExpCategory(c.name)}
+                      className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 transition ${
+                        active
+                          ? 'border-blue-600 bg-blue-50 text-blue-800'
+                          : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span
+                        className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: `${color}18`, color }}
+                      >
+                        <CategoryIcon name={resolveIconName(c)} className="w-3.5 h-3.5" />
+                      </span>
+                      <span className="truncate">{c.name}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-slate-500">Metodo di pagamento</label>
+              <select
+                value={editExpPayment}
+                onChange={(e) => setEditExpPayment(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm mt-1 bg-white"
+              >
+                {availablePaymentMethods.map((pm) => (
+                  <option key={pm.name} value={pm.name}>{pm.name}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-slate-500">Nota</label>
+              <input
+                type="text"
+                value={editExpNote}
+                onChange={(e) => setEditExpNote(e.target.value)}
+                placeholder="Nota facoltativa..."
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm mt-1"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-4 pt-1">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={editExpFuture}
+                  onChange={(e) => setEditExpFuture(e.target.checked)}
+                  className="rounded text-blue-600 w-4 h-4"
+                />
+                Spesa futura
+              </label>
+              {editExpFuture && (
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={editExpRecurring}
+                    onChange={(e) => setEditExpRecurring(e.target.checked)}
+                    className="rounded text-blue-600 w-4 h-4"
+                  />
+                  Ricorrente
+                </label>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingEditExp}
+              className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-sm disabled:opacity-60"
+            >
+              {savingEditExp ? 'Salvataggio...' : 'Salva modifiche'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Metodi di Pagamento (Pro) + Predefinito */}
       {showPayModal && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-3xl p-6 w-full max-w-md space-y-4 shadow-xl">
@@ -1652,24 +2160,52 @@ export default function App() {
                 <X className="w-5 h-5" />
               </button>
             </div>
+            <p className="text-xs text-slate-500">
+              Clicca sulla stella per impostare il metodo selezionato di default quando inserisci una spesa.
+            </p>
 
-            <div className="space-y-2 max-h-48 overflow-y-auto">
-              {paymentMethods.map((pm) => (
-                <div
-                  key={pm.id || pm.name}
-                  className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-100 text-sm"
-                >
-                  <span className="font-medium text-slate-800">{pm.name}</span>
-                  {pm.id && (
-                    <button
-                      onClick={() => handleDeletePaymentMethod(pm)}
-                      className="text-slate-400 hover:text-red-500"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              ))}
+            <div className="space-y-2 max-h-52 overflow-y-auto">
+              {paymentMethods.map((pm) => {
+                const isDef = defaultPaymentMethod === pm.name
+                return (
+                  <div
+                    key={pm.id || pm.name}
+                    className={`flex items-center justify-between p-3 rounded-xl border text-sm ${
+                      isDef ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleSetDefaultPaymentMethod(pm.name)}
+                        className="p-1"
+                        title={isDef ? 'Metodo predefinito' : 'Imposta come predefinito'}
+                      >
+                        <Star
+                          className={`w-4 h-4 ${
+                            isDef ? 'text-amber-500 fill-amber-500' : 'text-slate-300 hover:text-amber-400'
+                          }`}
+                        />
+                      </button>
+                      <span className="font-medium text-slate-800">{pm.name}</span>
+                      {isDef && (
+                        <span className="text-[10px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-md">
+                          Default
+                        </span>
+                      )}
+                    </div>
+                    {pm.id && (
+                      <button
+                        onClick={() => handleDeletePaymentMethod(pm)}
+                        className="text-slate-400 hover:text-red-500 p-1"
+                        title="Elimina"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
             </div>
 
             <form onSubmit={handleAddPaymentMethod} className="space-y-3 pt-2 border-t border-slate-100">
@@ -1692,7 +2228,7 @@ export default function App() {
               </select>
               <button
                 type="submit"
-                className="w-full py-2.5 bg-blue-600 text-white font-semibold rounded-xl text-sm"
+                className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-sm"
               >
                 Aggiungi Metodo
               </button>
